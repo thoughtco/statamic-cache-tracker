@@ -2,6 +2,7 @@
 
 namespace Thoughtco\StatamicCacheTracker;
 
+use Illuminate\Support\Facades\Event;
 use Statamic\Facades\Permission;
 use Statamic\Facades\Utility;
 use Statamic\Providers\AddonServiceProvider;
@@ -45,6 +46,7 @@ class ServiceProvider extends AddonServiceProvider
         parent::register();
 
         $this->app->singleton(Tracker\Manager::class);
+        $this->app->singleton(Tracker\ContentHooks::class);
     }
 
     public function boot()
@@ -58,7 +60,28 @@ class ServiceProvider extends AddonServiceProvider
         ], 'statamic-cache-tracker-config');
 
         $this->setupAddonPermissions()
-            ->setupAddonUtility();
+            ->setupAddonUtility()
+            ->setupTrackingListeners();
+    }
+
+    /**
+     * Registered once at boot: the dispatcher is shared by every request a
+     * long-running worker (Laravel Octane) serves, so per-request listeners
+     * would pile up. The Manager ignores tags outside a tracked request.
+     */
+    private function setupTrackingListeners()
+    {
+        Event::listen(Events\TrackContentTags::class, function (Events\TrackContentTags $event) {
+            $this->app->make(Tracker\Manager::class)->addContentTag($event->tags ?? []);
+        });
+
+        // Octane isn't a dependency, so listen by name. Clears anything a
+        // request that died mid-render left behind on this worker.
+        Event::listen('Laravel\\Octane\\Events\\RequestReceived', function () {
+            $this->app->make(Tracker\Manager::class)->resetTracking();
+        });
+
+        return $this;
     }
 
     private function setupAddonPermissions()

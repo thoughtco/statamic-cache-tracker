@@ -33,7 +33,7 @@ This is a Statamic addon (`thoughtco/statamic-cache-tracker`) that tracks which 
 
 ### Core Flow
 
-1. **Tracking** — `Http/Middleware/CacheTracker` runs on every GET request. It hooks into Statamic's augmentation lifecycle (via `Asset::hook`, `Entry::hook`, `LocalizedTerm::hook`, etc.) to collect "tags" for each content item rendered during the request. After a successful response, it stores a `URL → [tags]` mapping via the tracker store.
+1. **Tracking** — `Http/Middleware/CacheTracker` runs on every GET request. `Tracker/ContentHooks` hooks into Statamic's augmentation lifecycle (via `Asset::hook`, `Entry::hook`, `LocalizedTerm::hook`, etc.) once per worker, and the hooks report "tags" to the `Manager`, which only collects them between the middleware's `startTracking()` and `stopTracking()` (in a `finally`). After a successful response, it stores a `URL → [tags]` mapping via the tracker store. Never register hooks or listeners per request: under Laravel Octane the hook registry and event dispatcher are shared by every request a worker serves.
 
 2. **Invalidation** — `Listeners/Subscriber` subscribes to Statamic save/delete events (entries, assets, terms, navs, forms, globals). When content changes, it dispatches `Jobs/InvalidateTags` which calls `Tracker::invalidate($tags)` to find all URLs containing those tags and clear them from the static cache.
 
@@ -50,7 +50,7 @@ This is a Statamic addon (`thoughtco/statamic-cache-tracker`) that tracks which 
 
 ### Extending
 
-Custom tag sources can be registered via `Tracker::addAdditionalTracker()`, which accepts a closure or class with an `__invoke(Request $request, array &$tags)` signature and runs in a pipeline.
+Custom tag sources can be registered via `Tracker::addAdditionalTracker()`, which accepts a closure or class with an `__invoke($tracker, $next)` signature (`$tracker` is the middleware; call `$tracker->addContentTag()`) and runs in a pipeline at the start of each tracked request. To track other hookable models, register their hooks once at boot and call `Tracker::addContentTag()` from them; tags reported outside a tracked request are ignored.
 
 The `TrackContentTags` event can be fired from custom code to inject additional tags into the current request's tracking.
 
