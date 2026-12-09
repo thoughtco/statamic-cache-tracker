@@ -5,6 +5,7 @@ namespace Thoughtco\StatamicCacheTracker\Tracker;
 use Closure;
 use Illuminate\Cache\RedisStore as IlluminateRedisStore;
 use Illuminate\Contracts\Cache\LockProvider;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Cache;
 use InvalidArgumentException;
 use Statamic\StaticCaching\Cacher;
@@ -24,11 +25,69 @@ class Manager
 
     private ?Store $store = null;
 
+    /**
+     * Tags collected for each request currently being tracked, innermost last.
+     *
+     * This is the only per-request state, and it lives on a singleton so the
+     * once-registered hooks and listeners can reach it. The middleware clears
+     * it when a request finishes, and Octane's RequestReceived clears anything
+     * a crashed request left behind.
+     */
+    private array $tracking = [];
+
     public function add(string $url, array $tags = [])
     {
         $this->store()->put(md5($url), $url, collect($tags)->unique()->values()->all());
 
         ContentTracked::dispatch($url, $tags);
+
+        return $this;
+    }
+
+    public function startTracking(): static
+    {
+        $this->tracking[] = [];
+
+        return $this;
+    }
+
+    public function isTracking(): bool
+    {
+        return $this->tracking !== [];
+    }
+
+    /**
+     * Record tags against every request being tracked. Tags reported when no
+     * request is being tracked are ignored.
+     */
+    public function addContentTag(string|array $tag): static
+    {
+        foreach (array_keys($this->tracking) as $frame) {
+            array_push($this->tracking[$frame], ...Arr::wrap($tag));
+        }
+
+        return $this;
+    }
+
+    /**
+     * The tags collected so far for the innermost tracked request.
+     */
+    public function trackedTags(): array
+    {
+        return $this->tracking === [] ? [] : end($this->tracking);
+    }
+
+    /**
+     * Stop tracking the innermost request, returning the tags it collected.
+     */
+    public function stopTracking(): array
+    {
+        return array_pop($this->tracking) ?? [];
+    }
+
+    public function resetTracking(): static
+    {
+        $this->tracking = [];
 
         return $this;
     }
